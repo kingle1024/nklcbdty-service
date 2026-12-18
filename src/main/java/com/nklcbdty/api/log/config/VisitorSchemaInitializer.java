@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import com.nklcbdty.api.log.geo.IpOrigin;
 import com.nklcbdty.api.log.geo.IpOriginClassifier;
 
+import com.nklcbdty.api.common.db.DatabaseReachability;
+
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -41,6 +43,10 @@ public class VisitorSchemaInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!DatabaseReachability.isReachable(jdbcTemplate)) {
+            log.warn("[VisitorSchemaInitializer] DB 연결 불가 → 스키마 확인을 건너뛴다. 다음 기동 때 다시 한다");
+            return;
+        }
         try {
             jdbcTemplate.execute("ALTER TABLE visitor ADD COLUMN IF NOT EXISTS ip_origin VARCHAR(16) NULL");
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_visitor_insert_dts ON visitor (insert_dts)");

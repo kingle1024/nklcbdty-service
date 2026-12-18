@@ -1,5 +1,7 @@
 package com.nklcbdty.api.board.config;
 
+import javax.sql.DataSource;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -8,6 +10,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import com.nklcbdty.api.board.service.BoardSampleDataService;
+import com.nklcbdty.api.common.db.DatabaseReachability;
 import com.nklcbdty.api.board.service.PatchNoteNoticeService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +35,7 @@ public class BoardContentInitializer implements ApplicationRunner {
 
     private final BoardSampleDataService sampleDataService;
     private final PatchNoteNoticeService patchNoteNoticeService;
+    private final DataSource dataSource;
 
     /** 샘플 글 자동 등록 여부. 이미 글이 있는 게시판에는 영향이 없다. */
     @Value("${nklcb.board.sample-data.enabled:true}")
@@ -42,13 +46,19 @@ public class BoardContentInitializer implements ApplicationRunner {
     private boolean patchNotesEnabled;
 
     public BoardContentInitializer(BoardSampleDataService sampleDataService,
-                                   PatchNoteNoticeService patchNoteNoticeService) {
+                                   PatchNoteNoticeService patchNoteNoticeService,
+                                   DataSource dataSource) {
         this.sampleDataService = sampleDataService;
         this.patchNoteNoticeService = patchNoteNoticeService;
+        this.dataSource = dataSource;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        if ((sampleDataEnabled || patchNotesEnabled) && !DatabaseReachability.isReachable(dataSource)) {
+            log.warn("[Board] DB 연결 불가 → 샘플 글·패치노트 공지를 건너뛴다. 다음 기동 때 다시 한다");
+            return;
+        }
         if (sampleDataEnabled) {
             try {
                 sampleDataService.seed();

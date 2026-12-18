@@ -7,6 +7,8 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import com.nklcbdty.api.common.db.DatabaseReachability;
+
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -43,6 +45,10 @@ public class CompanyFeatureSchemaInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!DatabaseReachability.isReachable(jdbcTemplate)) {
+            log.warn("[CompanyFeatureSchemaInitializer] DB 연결 불가 → 스키마 확인을 건너뛴다. 다음 기동 때 다시 한다");
+            return;
+        }
         final String categoryDdl =
             "CREATE TABLE IF NOT EXISTS welfare_category (" +
             "  id BIGINT NOT NULL AUTO_INCREMENT," +
