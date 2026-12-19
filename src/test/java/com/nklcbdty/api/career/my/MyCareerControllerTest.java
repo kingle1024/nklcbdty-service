@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.nklcbdty.api.career.controller.CareerExceptionHandler;
 import com.nklcbdty.api.career.dto.CareerEntryDto;
 import com.nklcbdty.api.career.my.controller.MyCareerController;
+import com.nklcbdty.api.career.my.service.MyCareerDraftService;
 import com.nklcbdty.api.career.my.service.MyCareerService;
 
 /** 프론트가 의지하는 경로·응답 모양과, 사용자를 모를 때 401 로 막는지를 고정한다 */
@@ -34,12 +35,14 @@ class MyCareerControllerTest {
     private static final String ME = "local@1";
 
     private MyCareerService service;
+    private MyCareerDraftService draftService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         service = mock(MyCareerService.class);
-        mockMvc = standaloneSetup(new MyCareerController(service))
+        draftService = mock(MyCareerDraftService.class);
+        mockMvc = standaloneSetup(new MyCareerController(service, draftService))
             .setControllerAdvice(new CareerExceptionHandler())
             .build();
     }
@@ -81,6 +84,43 @@ class MyCareerControllerTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.message").value("제목을 입력해 주세요."));
+    }
+
+    @Test
+    void 초안은_붙여넣은_글을_받아_drafts_로_돌려준다() throws Exception {
+        com.nklcbdty.api.career.my.dto.CareerDraft d = new com.nklcbdty.api.career.my.dto.CareerDraft();
+        d.setEntryType("company");
+        d.setTitle("백엔드 개발자");
+        d.setStartedOn(java.time.LocalDate.of(2022, 3, 1));
+        when(draftService.draft(eq(ME), eq("A사 백엔드 2022.03~"), any()))
+            .thenReturn(new com.nklcbdty.api.career.my.dto.MyCareerDraftResponse(List.of(d), false, "m"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/my-career/draft").param("text", "A사 백엔드 2022.03~").requestAttr("userId", ME))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.drafts[0].title").value("백엔드 개발자"))
+            .andExpect(jsonPath("$.drafts[0].startedOn").exists())
+            .andExpect(jsonPath("$.drafts[0].duplicate").value(false))
+            .andExpect(jsonPath("$.truncated").value(false));
+    }
+
+    @Test
+    void 초안_한도초과는_429_메시지로_온다() throws Exception {
+        when(draftService.draft(eq(ME), any(), any()))
+            .thenThrow(com.nklcbdty.api.career.my.service.MyCareerDraftException.tooMany("한도"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/my-career/draft").param("text", "x").requestAttr("userId", ME))
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.message").value("한도"));
+    }
+
+    @Test
+    void 초안도_사용자를_모르면_401() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/my-career/draft").param("text", "x"))
+            .andExpect(status().isUnauthorized());
+        verify(draftService, never()).draft(anyString(), any(), any());
     }
 
     @Test
