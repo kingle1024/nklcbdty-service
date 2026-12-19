@@ -2,20 +2,16 @@ package com.nklcbdty.api.common;
 
 import java.time.Duration;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.cache.RedisCacheConfiguration;
-import org.springframework.data.redis.cache.RedisCacheManager;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.serializer.RedisSerializationContext;
-import org.springframework.data.redis.serializer.StringRedisSerializer;
 
-import com.nklcbdty.api.common.cache.CircuitBreakingCacheManager;
-import com.nklcbdty.api.common.cache.RedisReachability;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -26,12 +22,16 @@ import lombok.extern.slf4j.Slf4j;
  * 전건 조회 + annoId 중복제거 + 문자열 날짜 파싱 + 마감임박순 정렬 + 128KB 직렬화를
  * 요청마다 다시 하기 때문이다. 결과가 회사별로 하루 몇 번(크롤 시점)만 바뀌므로 캐싱한다.</p>
  *
- * <p>캐시에 넣는 값은 <b>완성된 응답 JSON 문자열</b>이다. 객체(List&lt;Job_mst&gt;)로 캐싱하면
- * Redis 에서 128KB 를 읽어 객체로 역직렬화한 뒤 응답으로 다시 직렬화하게 되어 이득이 크게 깎인다.
- * 직렬화가 끝난 문자열을 그대로 담아 조회를 Redis GET 한 번으로 끝낸다.</p>
+ * <p>캐시에 넣는 값은 <b>완성된 응답 JSON 문자열</b>이다. 응답으로 다시 직렬화할 필요 없이
+ * 그대로 내보낸다.</p>
  *
- * <p>Redis 영속성이 꺼져 있어(save 미설정 + appendonly=no) 새벽 재기동마다 캐시가 비지만,
- * 캐시는 날아가도 되는 데이터라 문제가 아니다. 아침 워밍업이 다시 채운다.
+ * <p><b>저장소는 서비스 메모리(Caffeine)다.</b> 원래 Redis 였지만 2026-12-19 확인해 보니
+ * CloudType 컨테이너 안에서 Redis 외부 포트(30175)로 가는 연결이 막혀 있었고(밖에서는 됨),
+ * 무료 플랜에서는 포트를 새로 받을 수 없었다. 같은 프로젝트에 Redis 를 띄우면 batch 를 띄울
+ * 메모리가 모자란다. 담기는 값이 전부 합쳐 2MB 안팎이라(목록 9개×약 90KB + 카테고리 + 캘린더 월별)
+ * 메모리 캐시로 충분하다. 인스턴스가 하나뿐이라 인스턴스 간 불일치도 없다.</p>
+ *
+ * <p>재기동하면 비지만 원래 Redis 도 영속성이 꺼져 있었다. 아침 워밍업이 다시 채운다.
  * ({@code .github/workflows/cache-warmup.yml})</p>
  */
 @Configuration
@@ -59,48 +59,25 @@ public class CacheConfig implements CachingConfigurer {
      */
     private static final Duration TTL = Duration.ofHours(1);
 
-    /**
-     * Redis 에 한 번 실패하면 1분 동안 캐시를 건너뛴다. /api/version 도 이 상태를 보여준다.
-     */
+    /** 키가 9 + 1 + (회사×월) 개라 넉넉히 잡아도 수백 개다. 메모리가 새지 않게 상한만 둔다. */
+    private static final int MAX_ENTRIES = 500;
+
     @Bean
-    public RedisReachability redisReachability() {
-        return new RedisReachability();
+    public CacheManager cacheManager() {
+        CaffeineCacheManager manager = new CaffeineCacheManager(JOB_LIST, CATEGORY_LIST, JOB_CALENDAR);
+        manager.setCaffeine(Caffeine.newBuilder()
+            .expireAfterWrite(TTL)
+            .maximumSize(MAX_ENTRIES));
+        // null 을 담지 않는다(Redis 때의 disableCachingNullValues 와 같게).
+        manager.setAllowNullValues(false);
+        return manager;
     }
 
     /**
-     * Redis 캐시를 {@link CircuitBreakingCacheManager} 로 감싼다.
+     * 캐시 연산이 실패해도 목록 API 는 살아 있어야 한다.
      *
-     * <p>{@link #errorHandler()} 만으로는 Redis 가 죽어도 응답은 나오지만, 요청마다 GET·PUT 이
-     * 각각 commandTimeout(2초)을 기다려 4초씩 느려졌다. 감싼 매니저는 첫 실패 뒤 1분 동안
-     * Redis 에 아예 가지 않는다.</p>
-     */
-    @Bean
-    public CacheManager cacheManager(RedisConnectionFactory connectionFactory, RedisReachability redisReachability) {
-        // 값이 전부 JSON 문자열이므로 키/값 모두 String 직렬화를 쓴다.
-        // redis-cli 에서 "jobList::ALL" 처럼 그대로 읽을 수 있다.
-        RedisCacheConfiguration config = RedisCacheConfiguration.defaultCacheConfig()
-            .entryTtl(TTL)
-            .disableCachingNullValues()
-            .serializeKeysWith(
-                RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
-            .serializeValuesWith(
-                RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()));
-
-        RedisCacheManager redis = RedisCacheManager.builder(connectionFactory)
-            .cacheDefaults(config)
-            .build();
-        // 빈으로 등록하지 않으므로 초기화 콜백을 직접 부른다.
-        redis.afterPropertiesSet();
-        return new CircuitBreakingCacheManager(redis, redisReachability);
-    }
-
-    /**
-     * Redis 가 죽어 있어도 목록 API 는 살아 있어야 한다.
-     *
-     * <p>스프링의 기본 동작은 캐시 조회 실패 시 예외를 그대로 올려보내는 것이다. 그러면
-     * commandTimeout(2초)에 걸리는 새벽 재기동 구간에 목록 API 가 통째로 500 이 된다.
-     * 캐시를 붙이기 전에는 Redis 상태와 무관하게 잘 동작했던 엔드포인트이므로 그건 순전히 퇴행이다.
-     * 여기서 예외를 삼키면 스프링이 원래 메서드를 그대로 실행해 DB 조회로 폴백한다.</p>
+     * <p>메모리 캐시라 실패할 일은 거의 없지만(값이 null 이면 거부하는 정도), 스프링의 기본 동작은
+     * 캐시 예외를 그대로 올려보내는 것이라 남겨 둔다. 예외를 삼키면 원래 메서드(DB 조회)로 폴백한다.</p>
      */
     @Override
     public CacheErrorHandler errorHandler() {

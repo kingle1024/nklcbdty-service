@@ -8,10 +8,10 @@ import lombok.extern.slf4j.Slf4j;
  * Redis 에 한 번 실패하면 잠시 기억해 두고, 그동안은 Redis 를 건너뛰게 한다.
  *
  * <p>Redis 에 붙지 못하면 캐시 연산 하나마다 Lettuce commandTimeout(2초)을 기다린다.
- * {@code @Cacheable} 은 GET 한 번 + PUT 한 번을 하므로, 1KB 짜리 {@code /api/category/list} 가
- * 매 요청 4.5초(2초 + 2초 + DB 0.5초)가 걸렸다(2026-12-19, REDIS_PASSWORD 불일치).
- * 첫 실패 뒤 {@link #DOWN_MILLIS} 동안은 {@link #isOpen()} 이 true 를 돌려줘서
- * 캐시를 건너뛰고 바로 DB 를 조회하게 한다. 시간이 지나면 다음 요청이 한 번 다시 시도해 본다.</p>
+ * 응답 캐시가 Redis 였을 때 1KB 짜리 {@code /api/category/list} 가 매 요청 4.5초(GET 2초 + PUT 2초
+ * + DB 0.5초)가 걸렸다(2026-12-19). 첫 실패 뒤 {@link #DOWN_MILLIS} 동안은 {@link #isOpen()} 이
+ * true 를 돌려줘서 Redis 를 건너뛰게 한다. 시간이 지나면 다음 호출이 한 번 다시 시도해 본다.
+ * 지금 응답 캐시는 메모리(Caffeine)로 옮겼고, 리프레시 토큰 저장이 이 차단기를 쓴다.</p>
  *
  * <p>{@link com.nklcbdty.api.common.db.DatabaseReachability} 와 같은 방식이다. 다만 Redis 는
  * 연결 팩토리가 하나뿐이라 정적 맵 대신 스프링 빈 하나로 상태를 든다.</p>
