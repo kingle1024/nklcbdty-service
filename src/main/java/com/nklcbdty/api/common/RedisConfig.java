@@ -17,6 +17,8 @@ import org.springframework.data.redis.repository.configuration.EnableRedisReposi
 import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
+import com.nklcbdty.api.common.cache.RedisReachability;
+
 import lombok.extern.slf4j.Slf4j;
 
 @Configuration
@@ -63,6 +65,15 @@ public class RedisConfig {
                 .build();
 
         return new LettuceConnectionFactory(clusterConfig, clientConfig);
+    }
+
+    /**
+     * Redis 에 한 번 실패하면 1분 동안 Redis 를 건너뛴다. 리프레시 토큰 저장({@code TokenService})과
+     * {@code /api/version} 의 redis 상태가 이 상태를 함께 본다.
+     */
+    @Bean
+    public RedisReachability redisReachability() {
+        return new RedisReachability();
     }
 
     @Bean

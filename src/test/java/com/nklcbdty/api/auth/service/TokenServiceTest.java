@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,10 +18,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import com.nklcbdty.api.common.cache.RedisReachability;
 import com.nklcbdty.api.user.repository.RefreshTokenRepository;
 import com.nklcbdty.api.user.vo.RefreshTokenVo;
 
@@ -40,6 +43,9 @@ class TokenServiceTest {
 
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
+
+    @Spy
+    private RedisReachability redisReachability = new RedisReachability();
 
     @InjectMocks
     private TokenService tokenService;
@@ -141,5 +147,18 @@ class TokenServiceTest {
         tokenService.saveRefreshToken("kakao@1", "refresh-token");
 
         verify(refreshTokenRepository).save(any(RefreshTokenVo.class));
+    }
+
+    @Test
+    void 레디스가_한_번_실패하면_다음_호출부터는_레디스를_건너뛴다() {
+        when(redisTemplate.opsForValue()).thenThrow(new RuntimeException("redis down"));
+
+        tokenService.saveRefreshToken("kakao@1", "refresh-token");
+        // 차단 중: Redis 를 다시 부르지 않는다 = 2초 타임아웃을 다시 기다리지 않는다
+        tokenService.saveRefreshToken("kakao@1", "refresh-token-2");
+        assertThat(tokenService.getRefreshToken("kakao@1")).isNull();
+
+        verify(redisTemplate, times(1)).opsForValue();
+        assertThat(redisReachability.isOpen()).isTrue();
     }
 }

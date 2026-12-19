@@ -14,6 +14,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import com.nklcbdty.api.common.UtilityNklcb;
+import com.nklcbdty.api.common.cache.RedisReachability;
 import com.nklcbdty.api.user.repository.RefreshTokenRepository;
 import com.nklcbdty.api.user.vo.RefreshTokenVo;
 
@@ -27,6 +28,9 @@ import lombok.extern.slf4j.Slf4j;
  * 예전에는 Redis 에만 의존해서 Redis 가 비면(재시작·유실) 갱신이 전부 실패해
  * 사용자가 1시간마다 로그아웃되는 문제가 있었다.</p>
  *
+ * <p>Redis 가 안 붙으면({@link RedisReachability}) 1분 동안 Redis 를 아예 건너뛴다. 안 그러면 로그인·갱신마다
+ * commandTimeout(2초)을 기다린다. 2026-12-19 운영에서 Redis 외부 포트가 컨테이너 안에서 막혀 있었다.</p>
+ *
  * <p>DB 검증은 userId+토큰해시 단위라 기기(브라우저)마다 각자의 리프레시 토큰이
  * 유효하다 — 다른 기기에서 로그인해도 기존 기기가 로그아웃되지 않는다.</p>
  */
@@ -35,14 +39,17 @@ import lombok.extern.slf4j.Slf4j;
 public class TokenService {
     private final RedisTemplate<String, Object> redisTemplate;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final RedisReachability redisReachability;
     private final long REFRESH_TOKEN_EXPIRATION_DAYS = UtilityNklcb.REFRESH_TOKEN_EXPIRATION_DAYS;
     /** 여러 탭이 같은 토큰으로 동시에 갱신을 부르면 한쪽은 회전 직후의 옛 토큰을 내민다. 그 유예 시간. */
     private static final long ROTATED_TOKEN_GRACE_SECONDS = 60;
 
     @Autowired
-    public TokenService(RedisTemplate<String, Object> redisTemplate, RefreshTokenRepository refreshTokenRepository) {
+    public TokenService(RedisTemplate<String, Object> redisTemplate, RefreshTokenRepository refreshTokenRepository,
+                        RedisReachability redisReachability) {
         this.redisTemplate = redisTemplate;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.redisReachability = redisReachability;
     }
 
     public void saveRefreshToken(String userId, String refreshToken) {
@@ -75,11 +82,16 @@ public class TokenService {
             log.error("refresh token DB save failed for userId {}: {}", userId, e.getMessage());
         }
 
+        if (redisReachability.isOpen()) {
+            return; // Redis 를 건너뛰는 중. DB 에는 이미 저장했다.
+        }
         try {
             redisTemplate.opsForValue()
                 .set(userId + ":refreshToken", refreshToken, Duration.ofDays(REFRESH_TOKEN_EXPIRATION_DAYS));
+            redisReachability.markUp();
             log.info("refresh token saved for userId: {}", userId);
         } catch (Exception e) {
+            redisReachability.markDown(e);
             log.warn("refresh token Redis save failed (DB fallback will be used) for userId {}: {}", userId, e.getMessage());
         }
     }
@@ -137,15 +149,16 @@ public class TokenService {
     }
 
     public String getRefreshToken(String userId) {
+        if (redisReachability.isOpen()) {
+            return null; // DB 검증으로 넘어간다.
+        }
         try {
+            // 예전엔 같은 키를 두 번 GET 했다. 한 번이면 된다.
             Object token = redisTemplate.opsForValue().get(userId + ":refreshToken");
-
-            if (token == null) {
-                return null;
-            }
-
-            return (String)redisTemplate.opsForValue().get(userId + ":refreshToken");
+            redisReachability.markUp();
+            return (String) token;
         } catch (Exception e) {
+            redisReachability.markDown(e);
             return null;
         }
     }

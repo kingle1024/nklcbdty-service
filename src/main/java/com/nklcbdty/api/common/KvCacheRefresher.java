@@ -24,7 +24,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>목록 캐시는 3층이고 무효화 주체가 층마다 다르다.
  * <ol>
- *   <li>Redis(스프링 {@code jobList}) — {@link com.nklcbdty.api.crawler.common.CrawlerCommonService#saveAll} 의 {@code @CacheEvict}</li>
+ *   <li>서비스 메모리(스프링 {@code jobList}) — {@link com.nklcbdty.api.crawler.common.CrawlerCommonService#saveAll} 의 {@code @CacheEvict}</li>
  *   <li><b>외부 KV</b> — 지금까지 무효화 경로가 아예 없어 TTL(6시간) 만료만 기다렸다</li>
  *   <li>브라우저 메모리 — 새로고침</li>
  * </ol>

@@ -1,68 +1,73 @@
 package com.nklcbdty.api.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNoException;
 
-import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
-
-import com.nklcbdty.api.common.cache.RedisReachability;
 
 /**
- * Redis 가 죽어 있어도 캐시를 붙인 메서드가 예외 없이 동작해야 한다.
+ * 응답 캐시는 Redis 없이 서비스 메모리에서 동작해야 한다.
  *
- * <p>목록 API 는 캐시 도입 전까지 Redis 와 무관하게 잘 동작했다. 스프링의 기본 동작은
- * 캐시 조회 실패 시 예외를 그대로 올려보내는 것이어서, 그대로 두면 새벽 재기동 구간에
- * {@code /api/list} 가 통째로 500 이 되는 퇴행이 생긴다.
- * {@link CacheConfig#errorHandler()} 가 그걸 막는지 고정한다.</p>
+ * <p>2026-12-19 운영에서 Redis 외부 포트가 컨테이너 안에서 막혀 캐시가 통째로 죽어 있었다.
+ * {@link CacheConfig} 가 Redis 연결 없이도 캐시를 채우고 비우는지 고정한다.
+ * (이름은 예전 Redis 폴백 테스트에서 그대로 이어 받았다.)</p>
  */
 class CacheFallbackTest {
 
     @Test
-    void redis_가_죽어있으면_캐시를_건너뛰고_원래_메서드로_폴백한다() {
+    void 레디스_없이도_두번째_호출은_캐시에서_나온다() {
         try (AnnotationConfigApplicationContext ctx =
                  new AnnotationConfigApplicationContext(TestConfig.class, CacheConfig.class)) {
 
             CountingService service = ctx.getBean(CountingService.class);
 
-            // 예외가 나지 않고 값이 정상 반환되는 것이 핵심이다.
-            assertThatNoException().isThrownBy(() -> service.value("A"));
             assertThat(service.value("A")).isEqualTo("v-A");
+            assertThat(service.value("A")).isEqualTo("v-A");
+            assertThat(service.value("B")).isEqualTo("v-B");
 
-            // Redis 가 없으니 캐시 히트가 있을 수 없고, 매 호출이 실제 메서드로 내려간다.
-            // (캐시가 살아 있으면 호출 수가 줄어든다 = 캐시가 먹고 있다는 뜻)
+            // A 는 한 번만 실제로 계산됐다 = 캐시가 먹었다
             // 필드가 아니라 메서드로 읽는다. service 는 CGLIB 프록시라 필드를 직접 보면 프록시 쪽 빈 값이 나온다.
-            assertThat(service.callCount()).isGreaterThan(1);
+            assertThat(service.callCount()).isEqualTo(2);
+        }
+    }
 
-            // 첫 실패 뒤로는 Redis 를 건너뛴다 — 요청마다 타임아웃을 기다리지 않는다.
-            assertThat(ctx.getBean(RedisReachability.class).isOpen()).isTrue();
+    @Test
+    void 크롤_후_무효화하면_다시_계산한다() {
+        try (AnnotationConfigApplicationContext ctx =
+                 new AnnotationConfigApplicationContext(TestConfig.class, CacheConfig.class)) {
+
+            CountingService service = ctx.getBean(CountingService.class);
+            service.value("A");
+            service.evictAll();
+            service.value("A");
+
+            assertThat(service.callCount()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void 세_캐시가_모두_준비돼_있다() {
+        try (AnnotationConfigApplicationContext ctx =
+                 new AnnotationConfigApplicationContext(TestConfig.class, CacheConfig.class)) {
+
+            CacheManager manager = ctx.getBean(CacheManager.class);
+
+            assertThat(manager.getCacheNames())
+                .contains(CacheConfig.JOB_LIST, CacheConfig.CATEGORY_LIST, CacheConfig.JOB_CALENDAR);
         }
     }
 
     @Configuration
     @EnableCaching
     static class TestConfig {
-
-        @Bean
-        RedisConnectionFactory redisConnectionFactory() {
-            // 아무도 듣고 있지 않은 포트. 접속이 즉시 거부돼 캐시 연산이 예외를 던진다.
-            return new LettuceConnectionFactory(
-                new RedisStandaloneConfiguration("127.0.0.1", 63999),
-                LettuceClientConfiguration.builder()
-                    .commandTimeout(Duration.ofMillis(200))
-                    .build());
-        }
 
         @Bean
         CountingService countingService() {
@@ -78,6 +83,10 @@ class CacheFallbackTest {
         public String value(String key) {
             calls.incrementAndGet();
             return "v-" + key;
+        }
+
+        @CacheEvict(cacheNames = CacheConfig.JOB_LIST, allEntries = true)
+        public void evictAll() {
         }
 
         public int callCount() {

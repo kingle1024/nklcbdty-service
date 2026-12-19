@@ -92,8 +92,10 @@ dependencies {
 
 	implementation 'org.json:json:20240303'
 	implementation 'org.springframework.boot:spring-boot-starter-data-redis'
-	// 목록 API 응답 캐시(@Cacheable/@CacheEvict). 저장소는 위 data-redis 를 그대로 쓴다.
+	// 목록 API 응답 캐시(@Cacheable/@CacheEvict). 저장소는 서비스 메모리(Caffeine). data-redis 는 리프레시 토큰용이다.
 	implementation 'org.springframework.boot:spring-boot-starter-cache'
+	// 응답 캐시 저장소. 버전은 Spring Boot BOM 이 관리한다 (CacheConfig 참고)
+	implementation 'com.github.ben-manes.caffeine:caffeine'
 
     implementation 'org.springframework.boot:spring-boot-starter-mail'
     implementation 'org.springframework.kafka:spring-kafka'
