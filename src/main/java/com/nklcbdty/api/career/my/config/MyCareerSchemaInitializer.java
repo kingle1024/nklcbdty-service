@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import com.nklcbdty.api.common.db.DatabaseReachability;
+
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -58,6 +60,10 @@ public class MyCareerSchemaInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!DatabaseReachability.isReachable(jdbcTemplate)) {
+            log.warn("[MyCareerSchemaInitializer] DB 연결 불가 → 스키마 확인을 건너뛴다. 다음 기동 때 다시 한다");
+            return;
+        }
         StringBuilder ddl = new StringBuilder("CREATE TABLE IF NOT EXISTS my_career_entry (")
             .append("id BIGINT NOT NULL AUTO_INCREMENT,");
         COLUMNS.forEach((column, definition) -> ddl.append(column).append(' ').append(definition).append(','));

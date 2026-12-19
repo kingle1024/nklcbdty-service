@@ -3,7 +3,6 @@ package com.nklcbdty.api.ai.rag;
 import com.nklcbdty.common.vo.Job_mst;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,7 +50,7 @@ public class JobEmbeddingIndexer {
         this.cache = cache;
     }
 
-    @Scheduled(fixedDelay = 60_000L, initialDelay = 30_000L)
+    /** 주기 실행은 {@link JobEmbeddingSchedule} 이 한다 — DB 가 죽어 있을 때 트랜잭션을 열기 전에 건너뛰려고. */
     @Transactional
     public void indexBatch() {
         if (!embedder.isAvailable()) return;
