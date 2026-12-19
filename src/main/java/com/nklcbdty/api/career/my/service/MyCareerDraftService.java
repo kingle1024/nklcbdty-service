@@ -95,12 +95,9 @@ public class MyCareerDraftService {
      * @throws MyCareerDraftException   한도 초과(429) 또는 AI 실패(409)
      */
     public MyCareerDraftResponse draft(String userId, String pastedText, MultipartFile file) {
-        boolean[] fileTruncated = {false};
-        String source = collectSource(pastedText, file, fileTruncated);
-        boolean truncated = fileTruncated[0] || source.length() > MAX_SOURCE_CHARS;
-        if (truncated) {
-            source = source.substring(0, MAX_SOURCE_CHARS);
-        }
+        Source src = readSource(pastedText, file, "경력 내용을 붙여 넣거나 이력서 파일을 올려 주세요.");
+        String source = src.text();
+        boolean truncated = src.truncated();
 
         acquire(userId);
 
@@ -120,7 +117,23 @@ public class MyCareerDraftService {
         return new MyCareerDraftResponse(drafts, truncated, answer.model());
     }
 
-    private String collectSource(String pastedText, MultipartFile file, boolean[] fileTruncated) {
+    /** AI 에 보낼 원문. 상한을 넘으면 앞부분만 남기고 truncated 로 알린다 */
+    record Source(String text, boolean truncated) {
+    }
+
+    /**
+     * 붙여 넣은 글과 파일을 이어 원문을 만든다. 트러블슈팅 초안({@link MyTroubleshootingDraftService})도 같이 쓴다.
+     *
+     * @param emptyMessage 둘 다 비었을 때 400 으로 보일 문장
+     */
+    Source readSource(String pastedText, MultipartFile file, String emptyMessage) {
+        boolean[] fileTruncated = {false};
+        String source = collectSource(pastedText, file, fileTruncated, emptyMessage);
+        boolean truncated = fileTruncated[0] || source.length() > MAX_SOURCE_CHARS;
+        return new Source(truncated ? source.substring(0, Math.min(source.length(), MAX_SOURCE_CHARS)) : source, truncated);
+    }
+
+    private String collectSource(String pastedText, MultipartFile file, boolean[] fileTruncated, String emptyMessage) {
         StringBuilder out = new StringBuilder();
         String text = ReviewDocumentExtractor.normalize(pastedText);
         if (!text.isBlank()) {
@@ -140,13 +153,16 @@ public class MyCareerDraftService {
             fileTruncated[0] = doc.truncated();
         }
         if (out.length() == 0) {
-            throw new IllegalArgumentException("경력 내용을 붙여 넣거나 이력서 파일을 올려 주세요.");
+            throw new IllegalArgumentException(emptyMessage);
         }
         return out.toString();
     }
 
-    /** 최근 한 시간 안의 호출 수로 막는다. 서버가 한 대라 메모리로 충분하다 */
-    private void acquire(String userId) {
+    /**
+     * 최근 한 시간 안의 호출 수로 막는다. 서버가 한 대라 메모리로 충분하다.
+     * 트러블슈팅 초안도 이 한도를 같이 쓴다 — 무료 쿼터는 하나라 따로 세면 두 배로 쓸 수 있다.
+     */
+    void acquire(String userId) {
         Instant now = clock.instant();
         Deque<Instant> times = usage.computeIfAbsent(userId, k -> new ArrayDeque<>());
         synchronized (times) {

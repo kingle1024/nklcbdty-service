@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,6 +25,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.nklcbdty.api.career.controller.CareerExceptionHandler;
 import com.nklcbdty.api.career.my.controller.MyTroubleshootingController;
+import com.nklcbdty.api.career.my.service.MyCareerDraftException;
+import com.nklcbdty.api.career.my.service.MyTroubleshootingDraftService;
 import com.nklcbdty.api.career.my.service.MyTroubleshootingService;
 import com.nklcbdty.api.troubleshooting.dto.TroubleshootingNoteDetailDto;
 
@@ -33,12 +36,14 @@ class MyTroubleshootingControllerTest {
     private static final String ME = "local@1";
 
     private MyTroubleshootingService service;
+    private MyTroubleshootingDraftService draftService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         service = mock(MyTroubleshootingService.class);
-        mockMvc = standaloneSetup(new MyTroubleshootingController(service))
+        draftService = mock(MyTroubleshootingDraftService.class);
+        mockMvc = standaloneSetup(new MyTroubleshootingController(service, draftService))
             .setControllerAdvice(new CareerExceptionHandler())
             .build();
     }
@@ -86,5 +91,21 @@ class MyTroubleshootingControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("deleted"));
         verify(service).delete(ME, 5L);
+    }
+
+    @Test
+    void AI_초안은_multipart_로_받고_한도초과는_429_와_사유() throws Exception {
+        when(draftService.draft(eq(ME), eq("장애 메모"), any())).thenThrow(MyCareerDraftException.tooMany("한 시간에 10번까지"));
+
+        mockMvc.perform(multipart("/api/my-career/troubleshooting/draft").param("text", "장애 메모").requestAttr("userId", ME))
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.message").value("한 시간에 10번까지"));
+    }
+
+    @Test
+    void AI_초안도_사용자를_모르면_401() throws Exception {
+        mockMvc.perform(multipart("/api/my-career/troubleshooting/draft").param("text", "x"))
+            .andExpect(status().isUnauthorized());
+        verify(draftService, never()).draft(anyString(), anyString(), any());
     }
 }
