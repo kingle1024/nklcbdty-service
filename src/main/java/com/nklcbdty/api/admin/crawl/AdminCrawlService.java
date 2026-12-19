@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 
 import jakarta.annotation.PreDestroy;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -49,6 +50,8 @@ public class AdminCrawlService {
     /** 큐에 들어갔거나 실행 중인 회사 → 상태(QUEUED/RUNNING). */
     private final Map<CompanyEnums, String> inFlight = new ConcurrentHashMap<>();
 
+    // 생성자가 둘이라 스프링이 고를 것을 못박는다. 빠지면 "No default constructor found" 로 기동이 죽는다.
+    @Autowired
     public AdminCrawlService(CompanyCrawlRunner runner, CrawlRunRecorder recorder, JdbcTemplate jdbcTemplate) {
         this(runner, recorder, jdbcTemplate, Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "admin-crawl");
