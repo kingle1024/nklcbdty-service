@@ -195,6 +195,38 @@ class LocalAuthServiceTest {
     }
 
     @Test
+    void login_이메일이_아닌_아이디로도_로그인된다() {
+        LocalAccount stored = account(5L, "ejy1024", "password123");
+        when(localAccountRepository.findByEmail("ejy1024")).thenReturn(Optional.of(stored));
+        when(userRepository.findByUserId("local@5")).thenReturn(
+            UserVo.builder().userId("local@5").username("유저").email("user@example.com").build());
+        when(utilityNklcb.generateToken("local@5", false)).thenReturn("access-token");
+        when(utilityNklcb.generateToken("local@5", true)).thenReturn("refresh-token");
+
+        LocalAuthService.AuthResult result = service.login(" EJY1024 ", "password123");
+
+        assertThat(result.userId()).isEqualTo("local@5");
+        assertThat(result.admin()).isFalse();
+    }
+
+    @Test
+    void 로그인_아이디가_이메일이_아니어도_프로필_이메일이_관리자면_관리자다() {
+        LocalAccount stored = account(3L, "ejy1024", "password123");
+        when(localAccountRepository.findByEmail("ejy1024")).thenReturn(Optional.of(stored));
+        when(userRepository.findByUserId("local@3")).thenReturn(
+            UserVo.builder().userId("local@3").username("관리자").email("teran1024@naver.com").build());
+        when(adminEmailPolicy.isAdminEmail("ejy1024")).thenReturn(false);
+        when(adminEmailPolicy.isAdminEmail("teran1024@naver.com")).thenReturn(true);
+        when(utilityNklcb.generateAdminUserToken("local@3", "관리자")).thenReturn("admin-access");
+        when(utilityNklcb.generateToken("local@3", true)).thenReturn("refresh-token");
+
+        LocalAuthService.AuthResult result = service.login("ejy1024", "password123");
+
+        assertThat(result.admin()).isTrue();
+        assertThat(result.token()).isEqualTo("admin-access");
+    }
+
+    @Test
     void 관리자_이메일이_아니면_평소대로_일반_토큰을_준다() {
         LocalAccount stored = account(4L, "user@example.com", "password123");
         when(localAccountRepository.findByEmail("user@example.com")).thenReturn(Optional.of(stored));
