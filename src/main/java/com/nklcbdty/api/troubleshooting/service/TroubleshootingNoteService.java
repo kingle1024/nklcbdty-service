@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
@@ -53,8 +52,6 @@ public class TroubleshootingNoteService {
 
     /** 같은 자리에 고정 경로가 있어 slug 로 쓰면 상세가 열리지 않는 이름 */
     private static final Set<String> RESERVED_SLUGS = Set.of("export");
-
-    private static final Set<String> SEVERITIES = Set.of("low", "medium", "high", "critical");
 
     private final TroubleshootingNoteRepository repository;
 
@@ -208,34 +205,13 @@ public class TroubleshootingNoteService {
         }
     }
 
-    /** 값을 검사하고 정리해서 넣는다. 본문은 앞뒤 공백만 걷고 손대지 않는다(에러 메시지 원문이 검색 키) */
+    /** 값 검사·정리는 {@link TroubleshootingInput} 이 한다(마이페이지 기록과 같은 규칙) */
     private void apply(TroubleshootingNote note, TroubleshootingNoteRequest r) {
-        if (r.getOccurredOn() == null) {
-            throw new IllegalArgumentException("발생일을 입력해 주세요.");
-        }
-        String severity = trimToNull(r.getSeverity());
-        if (severity != null) {
-            severity = severity.toLowerCase();
-            if (!SEVERITIES.contains(severity)) {
-                throw new IllegalArgumentException("심각도는 low·medium·high·critical 중 하나여야 합니다.");
-            }
-        }
+        TroubleshootingInput in = TroubleshootingInput.of(r);
         note.apply(
-            r.getOccurredOn(),
-            limit(required(r.getProject(), "프로젝트"), 100, "프로젝트"),
-            limit(trimToNull(r.getComponent()), 200, "구성요소"),
-            limit(required(r.getTitle(), "제목"), 300, "제목"),
-            severity,
-            limit(trimToNull(r.getErrorCode()), 50, "에러 코드"),
-            required(r.getSymptom(), "증상"),
-            required(r.getRootCause(), "원인"),
-            required(r.getResolution(), "해결"),
-            trimToNull(r.getVerification()),
-            trimToNull(r.getPrevention()),
-            trimToNull(r.getLesson()),
-            limit(joinComma(r.getTechStack(), false), 300, "기술"),
-            limit(joinComma(r.getTags(), true), 300, "태그"),
-            joinLines(r.getReferenceLinks())
+            in.occurredOn(), in.project(), in.component(), in.title(), in.severity(), in.errorCode(),
+            in.symptom(), in.rootCause(), in.resolution(), in.verification(), in.prevention(), in.lesson(),
+            in.techStack(), in.tags(), in.referenceLinks()
         );
     }
 
@@ -260,54 +236,12 @@ public class TroubleshootingNoteService {
         throw new IllegalStateException("고유키를 만들지 못했습니다. 다시 시도해 주세요.");
     }
 
-    private static String required(String value, String label) {
-        String trimmed = trimToNull(value);
-        if (trimmed == null) {
-            throw new IllegalArgumentException(label + "을(를) 입력해 주세요.");
-        }
-        return trimmed;
-    }
-
     private static String trimToNull(String value) {
         if (value == null) {
             return null;
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static String limit(String value, int max, String label) {
-        if (value != null && value.length() > max) {
-            throw new IllegalArgumentException(label + "은(는) " + max + "자 이하로 입력해 주세요.");
-        }
-        return value;
-    }
-
-    private static String joinLines(List<String> items) {
-        if (items == null) {
-            return null;
-        }
-        String joined = items.stream()
-            .filter(Objects::nonNull)
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .collect(Collectors.joining("\n"));
-        return joined.isEmpty() ? null : joined;
-    }
-
-    /** 쉼표로 잇는다. 태그는 필터가 소문자·공백 없는 값으로 맞추므로 kebab-case 로 바꾼다 */
-    private static String joinComma(List<String> items, boolean kebab) {
-        if (items == null) {
-            return null;
-        }
-        String joined = items.stream()
-            .filter(Objects::nonNull)
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .map(s -> kebab ? s.toLowerCase().replaceAll("\\s+", "-") : s)
-            .distinct()
-            .collect(Collectors.joining(", "));
-        return joined.isEmpty() ? null : joined;
     }
 
     private static String blankIfNull(String value) {
