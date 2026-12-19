@@ -100,13 +100,16 @@ public class LocalAuthService {
     /**
      * 로그인. 이메일/비밀번호 검증 후 카카오 로그인과 동일한 형태의 토큰을 발급한다.
      * 실패 사유(이메일 없음/비밀번호 불일치)는 구분해 알려주지 않는다.
+     *
+     * 로그인은 이메일 형식을 검사하지 않는다. 가입은 이메일로만 받지만, 운영에서 계정의 로그인 아이디를
+     * 짧은 아이디(예: ejy1024)로 바꿔 쓰는 경우가 있어서다. 저장된 값과 그대로 대조하므로 형식 검사는 필요 없다.
      */
     public AuthResult login(String email, String rawPassword) {
         if (email == null || email.isBlank() || rawPassword == null || rawPassword.isBlank()) {
-            throw new IllegalArgumentException("이메일과 비밀번호를 입력해주세요.");
+            throw new IllegalArgumentException("아이디(이메일)와 비밀번호를 입력해주세요.");
         }
 
-        Optional<LocalAccount> found = localAccountRepository.findByEmail(normalizeEmail(email));
+        Optional<LocalAccount> found = localAccountRepository.findByEmail(email.trim().toLowerCase());
         if (found.isEmpty() || !passwordEncoder.matches(rawPassword, found.get().getPasswordHash())) {
             throw new IllegalArgumentException("이메일 또는 비밀번호가 올바르지 않습니다.");
         }
@@ -114,7 +117,10 @@ public class LocalAuthService {
         LocalAccount account = found.get();
         UserVo user = userRepository.findByUserId(account.getUserId());
         String nickname = user != null ? user.getUsername() : localPart(account.getEmail());
-        boolean admin = adminEmailPolicy.isAdminEmail(account.getEmail());
+        // 로그인 아이디가 이메일이 아니게 바뀐 계정도 프로필 이메일이 관리자면 관리자다.
+        // (토큰 갱신도 프로필 이메일로 판정하므로 같은 기준이다)
+        boolean admin = adminEmailPolicy.isAdminEmail(account.getEmail())
+            || (user != null && adminEmailPolicy.isAdminEmail(user.getEmail()));
 
         if (admin && user != null && (user.getEmail() == null || user.getEmail().isBlank())) {
             // 토큰 갱신 때는 user 테이블의 이메일로 관리자 여부를 다시 판정한다.
