@@ -146,5 +146,25 @@ class MyCareerDraftServiceTest {
         assertEquals(LocalDate.of(2023, 4, 1), MyCareerDraftService.month("2023-04-15"));
         assertNull(MyCareerDraftService.month("재직중"));
         assertNull(MyCareerDraftService.month("2023-13"));
+        assertNull(MyCareerDraftService.month("1990-2023-04"), "날짜 전체가 한 날짜 꼴이어야 한다");
+        assertEquals(LocalDate.of(2023, 4, 1), MyCareerDraftService.month("2023.4."));
+    }
+
+    @Test
+    void 중복_판정은_칸_경계를_넘나들지_않는다() {
+        com.nklcbdty.api.career.my.dto.CareerDraft d = new com.nklcbdty.api.career.my.dto.CareerDraft();
+        d.setEntryType("project");
+        d.setCompany("A|B");
+        d.setTitle("C");
+        List<CareerDraft> drafts = new java.util.ArrayList<>(List.of(d));
+        MyCareerDraftService.markDuplicates(drafts, List.of(
+            CareerEntryDto.builder().entryType("project").company("A").title("B|C").build()));
+        assertFalse(drafts.get(0).isDuplicate());
+    }
+
+    @Test
+    void 응답_본문이_깨지면_409() {
+        when(gemini.generate(anyString())).thenThrow(new org.json.JSONException("bad"));
+        assertThrows(MyCareerDraftException.class, () -> service.draft(ME, "x", null));
     }
 }

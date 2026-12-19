@@ -64,7 +64,8 @@ public class MyCareerDraftService {
     private static final int MAX_TEXT = 10_000;
     private static final int MAX_JOINED = 300;
 
-    private static final Pattern YEAR_MONTH = Pattern.compile("(\\d{4})\\s*[-./년]\\s*(\\d{1,2})");
+    private static final Pattern YEAR_MONTH = Pattern.compile(
+        "^(\\d{4})\\s*[-./년]\\s*(\\d{1,2})\\s*월?(?:\\s*[-./]?\\s*\\d{1,2}\\s*일?)?\\.?$");
     private static final Pattern YEAR_ONLY = Pattern.compile("^(\\d{4})$");
 
     private final GeminiJsonClient gemini;
@@ -94,8 +95,9 @@ public class MyCareerDraftService {
      * @throws MyCareerDraftException   한도 초과(429) 또는 AI 실패(409)
      */
     public MyCareerDraftResponse draft(String userId, String pastedText, MultipartFile file) {
-        String source = collectSource(pastedText, file);
-        boolean truncated = source.length() > MAX_SOURCE_CHARS;
+        boolean[] fileTruncated = {false};
+        String source = collectSource(pastedText, file, fileTruncated);
+        boolean truncated = fileTruncated[0] || source.length() > MAX_SOURCE_CHARS;
         if (truncated) {
             source = source.substring(0, MAX_SOURCE_CHARS);
         }
@@ -105,8 +107,8 @@ public class MyCareerDraftService {
         GeminiJsonClient.Answer answer;
         try {
             answer = gemini.generate(prompt(source));
-        } catch (ResumeReviewException e) {
-            // 첨삭용 문구("첨삭하지 못했습니다")가 섞이지 않게 여기 문장으로 바꾼다
+        } catch (ResumeReviewException | JSONException e) {
+            // 200 인데 본문이 깨진 경우(JSONException)도 같은 AI 실패로 본다. 첨삭용 문구("첨삭하지 못했습니다")가 섞이지 않게 여기 문장으로 바꾼다
             log.warn("경력 초안 AI 실패 user={} reason={}", userId, e.getMessage());
             throw MyCareerDraftException.unavailable(
                 "지금은 AI 가 혼잡해서 경력을 정리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -118,7 +120,7 @@ public class MyCareerDraftService {
         return new MyCareerDraftResponse(drafts, truncated, answer.model());
     }
 
-    private String collectSource(String pastedText, MultipartFile file) {
+    private String collectSource(String pastedText, MultipartFile file, boolean[] fileTruncated) {
         StringBuilder out = new StringBuilder();
         String text = ReviewDocumentExtractor.normalize(pastedText);
         if (!text.isBlank()) {
@@ -135,6 +137,7 @@ public class MyCareerDraftService {
                 out.append("\n\n");
             }
             out.append(doc.text());
+            fileTruncated[0] = doc.truncated();
         }
         if (out.length() == 0) {
             throw new IllegalArgumentException("경력 내용을 붙여 넣거나 이력서 파일을 올려 주세요.");
@@ -307,7 +310,7 @@ public class MyCareerDraftService {
         Matcher ym = YEAR_MONTH.matcher(s);
         int year;
         int month;
-        if (ym.find()) {
+        if (ym.matches()) {
             year = Integer.parseInt(ym.group(1));
             month = Integer.parseInt(ym.group(2));
         } else {
@@ -336,7 +339,8 @@ public class MyCareerDraftService {
     }
 
     private static String key(String type, String company, String title) {
-        return norm(type) + "|" + norm(company) + "|" + norm(title);
+        // 칸 경계는 글자에 나올 수 없는 NUL 문자로 — "A|B"+"C" 와 "A"+"B|C" 가 같아지지 않게
+        return norm(type) + "\u0000" + norm(company) + "\u0000" + norm(title);
     }
 
     private static String norm(String s) {
