@@ -3,6 +3,7 @@ package com.nklcbdty.api.common;
 import java.time.Duration;
 
 import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.context.annotation.Bean;
@@ -12,6 +13,9 @@ import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+
+import com.nklcbdty.api.common.cache.CircuitBreakingCacheManager;
+import com.nklcbdty.api.common.cache.RedisReachability;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -55,8 +59,23 @@ public class CacheConfig implements CachingConfigurer {
      */
     private static final Duration TTL = Duration.ofHours(1);
 
+    /**
+     * Redis 에 한 번 실패하면 1분 동안 캐시를 건너뛴다. /api/version 도 이 상태를 보여준다.
+     */
     @Bean
-    public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
+    public RedisReachability redisReachability() {
+        return new RedisReachability();
+    }
+
+    /**
+     * Redis 캐시를 {@link CircuitBreakingCacheManager} 로 감싼다.
+     *
+     * <p>{@link #errorHandler()} 만으로는 Redis 가 죽어도 응답은 나오지만, 요청마다 GET·PUT 이
+     * 각각 commandTimeout(2초)을 기다려 4초씩 느려졌다. 감싼 매니저는 첫 실패 뒤 1분 동안
+     * Redis 에 아예 가지 않는다.</p>
+     */
+    @Bean
+    public CacheManager cacheManager(RedisConnectionFactory connectionFactory, RedisReachability redisReachability) {
         // 값이 전부 JSON 문자열이므로 키/값 모두 String 직렬화를 쓴다.
         // redis-cli 에서 "jobList::ALL" 처럼 그대로 읽을 수 있다.
         RedisCacheConfiguration config = RedisCacheConfiguration.defaultCacheConfig()
@@ -67,9 +86,12 @@ public class CacheConfig implements CachingConfigurer {
             .serializeValuesWith(
                 RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()));
 
-        return RedisCacheManager.builder(connectionFactory)
+        RedisCacheManager redis = RedisCacheManager.builder(connectionFactory)
             .cacheDefaults(config)
             .build();
+        // 빈으로 등록하지 않으므로 초기화 콜백을 직접 부른다.
+        redis.afterPropertiesSet();
+        return new CircuitBreakingCacheManager(redis, redisReachability);
     }
 
     /**
