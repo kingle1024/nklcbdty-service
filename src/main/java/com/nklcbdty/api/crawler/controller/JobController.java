@@ -5,7 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.function.Supplier;
+
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -15,8 +15,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.nklcbdty.api.common.KvCacheRefresher;
+import com.nklcbdty.api.crawler.common.CompanyEnums;
 import com.nklcbdty.api.crawler.common.CrawlerCommonService;
 import com.nklcbdty.api.crawler.interfaces.JobCrawler;
+import com.nklcbdty.api.crawler.run.CompanyCrawlRunner;
+import com.nklcbdty.api.crawler.run.CrawlTrigger;
 import com.nklcbdty.api.crawler.service.CoupangJobCrawlerService;
 import com.nklcbdty.api.crawler.service.DaangnJobCrawlerService;
 import com.nklcbdty.api.crawler.service.JobService;
@@ -42,6 +45,7 @@ public class JobController {
     private final DaangnJobCrawlerService daangnJobCrawlerService;
     private final CrawlerCommonService commonService;
     private final KvCacheRefresher kvCacheRefresher;
+    private final CompanyCrawlRunner crawlRunner;
 
     @Autowired
     public JobController(
@@ -54,7 +58,7 @@ public class JobController {
         @Qualifier("baeminJobCrawlerService") JobCrawler baeminJobCrawlerService,
         DaangnJobCrawlerService daangnJobCrawlerService,
         JobService jobService, CrawlerCommonService commonService,
-        KvCacheRefresher kvCacheRefresher) {
+        KvCacheRefresher kvCacheRefresher, CompanyCrawlRunner crawlRunner) {
 
         this.naverJobCrawlerService = naverJobCrawlerService;
         this.kakaoCrawlerService = kakaoCrawlerService;
@@ -67,6 +71,7 @@ public class JobController {
         this.daangnJobCrawlerService = daangnJobCrawlerService;
         this.commonService = commonService;
         this.kvCacheRefresher = kvCacheRefresher;
+        this.crawlRunner = crawlRunner;
     }
 
     /**
@@ -87,22 +92,6 @@ public class JobController {
         log.info("cralwer company : {}", company);
         try {
             switch (company) {
-                case "naver":
-                    return crawlSaveAndRefresh(naverJobCrawlerService::crawlJobs, "NAVER");
-                case "kakao":
-                    return crawlSaveAndRefresh(kakaoCrawlerService::crawlJobs, "KAKAO");
-                case "line":
-                    return crawlSaveAndRefresh(lineJobCrawlerService::crawlJobs, "LINE");
-                case "coupang":
-                    return crawlSaveAndRefresh(coupangJobCrawlerService::crawlJobs, "COUPANG");
-                case "baemin":
-                    return crawlSaveAndRefresh(baeminJobCrawlerService::crawlJobs, "BAEMIN");
-                case "daangn":
-                    return crawlSaveAndRefresh(daangnJobCrawlerService::crawlJobs, "DAANGN");
-                case "toss":
-                    return crawlSaveAndRefresh(tossJobCrawlerService::crawlJobs, "TOSS");
-                case "yanolja":
-                    return crawlSaveAndRefresh(yanoljaCralwerService::crawlJobs, "YANOLJA");
                 case "all": {
                     jobService.deleteAll();
 
@@ -150,7 +139,12 @@ public class JobController {
                     }
                 }
                 default: {
-
+                    // 회사 단건(naver, kakao …). crawl_run 에 SCHEDULE 로 남아 관리자 크롤링 현황에 보인다.
+                    CompanyEnums target = CompanyEnums.fromCompanyCd(company);
+                    if (crawlRunner.supports(target)) {
+                        return crawlRunner.run(target, CrawlTrigger.SCHEDULE, null);
+                    }
+                    log.warn("알 수 없는 크롤 대상: {}", company);
                 }
             }
         } catch (Exception e) {
@@ -159,23 +153,4 @@ public class JobController {
         return Collections.emptyList();
     }
 
-    /**
-     * 회사 단건 크롤: 크롤 → LLM 보정 → 저장 → KV 목록 캐시 갱신.
-     *
-     * <p>KV 갱신을 여기 묶어둔 이유는 저장 경로마다 따로 부르면 빠뜨리기 때문이다. 크롤러 타입이
-     * 제각각(일부만 {@link JobCrawler} 구현)이라 메서드 참조로 받는다.</p>
-     *
-     * <p>순서가 중요하다. {@code saveAll} 의 {@code @CacheEvict} 는 기본이
-     * {@code beforeInvocation=false} 라 메서드가 <b>반환된 뒤</b>에 Redis 를 비운다. 그 전에 목록을
-     * 만들면 방금 무효화될 예정인 옛 값을 그대로 KV 에 얹게 되므로, 반드시 저장이 끝난 다음에 부른다.</p>
-     */
-    private List<Job_mst> crawlSaveAndRefresh(
-        Supplier<CompletableFuture<List<Job_mst>>> crawl, String companyCd) throws Exception {
-
-        List<Job_mst> items = crawl.get().get();
-        commonService.refineJobItemBygemini(items);
-        List<Job_mst> saved = commonService.saveAll(items);
-        kvCacheRefresher.refreshAfterCrawl(companyCd);
-        return saved;
-    }
 }
