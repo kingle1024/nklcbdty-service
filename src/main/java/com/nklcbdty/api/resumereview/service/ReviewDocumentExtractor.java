@@ -78,7 +78,7 @@ public class ReviewDocumentExtractor {
     /**
      * 줄은 살리고 줄 안의 공백만 정리한다. 빈 줄은 두 줄 이상 이어지지 않게 한다.
      */
-    static String normalize(String raw) {
+    public static String normalize(String raw) {
         if (raw == null) {
             return "";
         }

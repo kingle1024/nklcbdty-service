@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -13,10 +14,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.nklcbdty.api.career.dto.CareerEntryDto;
 import com.nklcbdty.api.career.dto.CareerEntryRequest;
+import com.nklcbdty.api.career.my.dto.MyCareerDraftResponse;
+import com.nklcbdty.api.career.my.service.MyCareerDraftException;
+import com.nklcbdty.api.career.my.service.MyCareerDraftService;
 import com.nklcbdty.api.career.my.service.MyCareerService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,6 +35,7 @@ import jakarta.servlet.http.HttpServletRequest;
  *   <li>POST   /api/my-career      — 추가</li>
  *   <li>PUT    /api/my-career/{id} — 수정</li>
  *   <li>DELETE /api/my-career/{id} — 삭제</li>
+ *   <li>POST   /api/my-career/draft — 붙여 넣은 글·이력서 파일을 AI 로 읽어 초안만 돌려준다(저장 안 함)</li>
  * </ul>
  *
  * <p>요청·응답 모양은 관리자 경력({@code /api/admin/career})과 같다(slug 만 없다).
@@ -42,9 +49,11 @@ import jakarta.servlet.http.HttpServletRequest;
 public class MyCareerController {
 
     private final MyCareerService myCareerService;
+    private final MyCareerDraftService draftService;
 
-    public MyCareerController(MyCareerService myCareerService) {
+    public MyCareerController(MyCareerService myCareerService, MyCareerDraftService draftService) {
         this.myCareerService = myCareerService;
+        this.draftService = draftService;
     }
 
     @GetMapping
@@ -70,6 +79,23 @@ public class MyCareerController {
     public ResponseEntity<?> delete(@PathVariable Long id, HttpServletRequest httpRequest) {
         myCareerService.delete(userId(httpRequest), id);
         return ResponseEntity.ok(Map.of("status", "deleted", "id", id));
+    }
+
+    /**
+     * AI 로 경력 초안 만들기 (multipart/form-data). {@code text}(붙여 넣은 글)와 {@code file}
+     * (PDF/TXT/MD) 중 하나 이상. 저장은 하지 않는다 — 화면이 고친 뒤 {@code POST /api/my-career} 로 저장한다.
+     */
+    @PostMapping(value = "/draft", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public MyCareerDraftResponse draft(@RequestParam(value = "text", required = false) String text,
+                                       @RequestParam(value = "file", required = false) MultipartFile file,
+                                       HttpServletRequest httpRequest) {
+        return draftService.draft(userId(httpRequest), text, file);
+    }
+
+    @ExceptionHandler(MyCareerDraftException.class)
+    public ResponseEntity<Map<String, String>> handleDraft(MyCareerDraftException e) {
+        return ResponseEntity.status(e.getStatus())
+            .body(Map.of("status", "error", "message", e.getMessage()));
     }
 
     /**
