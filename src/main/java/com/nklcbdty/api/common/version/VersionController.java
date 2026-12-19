@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,17 +26,28 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>{@code startedAt} 은 JVM 시작 시각이다. 배포 시각과 같아야 한다 — 배포했는데 이 값이
  * 며칠 전이면 컨테이너가 교체되지 않은 것이다.</p>
  *
- * <p>인증 없이 열어 둔다({@code AllowedPaths.VERSION}). 빌드 시각과 기동 시각뿐이라
- * 노출해도 되는 정보다.</p>
+ * <p>{@code redis}·{@code db} 는 지금 연결 상태와 응답 시간(ms)이다({@link ConnectionHealth}).
+ * "API 가 느리다"가 Redis 탓인지 DB 탓인지 브라우저 없이 curl 한 번으로 가른다.</p>
+ *
+ * <p>인증 없이 열어 둔다({@code AllowedPaths.VERSION}). 빌드 시각·기동 시각·연결 상태뿐이고
+ * 실패 원인에서 주소는 가리므로 노출해도 되는 정보다.</p>
  */
 @RestController
 @RequestMapping("/api")
 public class VersionController {
 
     private final ObjectProvider<BuildProperties> buildProperties;
+    private final ConnectionHealth connectionHealth;
 
-    public VersionController(ObjectProvider<BuildProperties> buildProperties) {
+    @Autowired
+    public VersionController(ObjectProvider<BuildProperties> buildProperties, ConnectionHealth connectionHealth) {
         this.buildProperties = buildProperties;
+        this.connectionHealth = connectionHealth;
+    }
+
+    /** 연결 상태 없이 빌드 정보만 (테스트용). */
+    VersionController(ObjectProvider<BuildProperties> buildProperties) {
+        this(buildProperties, null);
     }
 
     @GetMapping(value = "/version", produces = "application/json;charset=UTF-8")
@@ -49,6 +61,10 @@ public class VersionController {
         body.put("version", build == null ? null : build.getVersion());
         body.put("startedAt", kst(startedAt));
         body.put("uptime", humanize(Duration.between(startedAt, Instant.now())));
+        if (connectionHealth != null) {
+            body.put("redis", connectionHealth.redis());
+            body.put("db", connectionHealth.db());
+        }
         return body;
     }
 

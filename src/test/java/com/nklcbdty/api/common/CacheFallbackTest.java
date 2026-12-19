@@ -17,6 +17,8 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
+import com.nklcbdty.api.common.cache.RedisReachability;
+
 /**
  * Redis 가 죽어 있어도 캐시를 붙인 메서드가 예외 없이 동작해야 한다.
  *
@@ -42,6 +44,9 @@ class CacheFallbackTest {
             // (캐시가 살아 있으면 호출 수가 줄어든다 = 캐시가 먹고 있다는 뜻)
             // 필드가 아니라 메서드로 읽는다. service 는 CGLIB 프록시라 필드를 직접 보면 프록시 쪽 빈 값이 나온다.
             assertThat(service.callCount()).isGreaterThan(1);
+
+            // 첫 실패 뒤로는 Redis 를 건너뛴다 — 요청마다 타임아웃을 기다리지 않는다.
+            assertThat(ctx.getBean(RedisReachability.class).isOpen()).isTrue();
         }
     }
 
