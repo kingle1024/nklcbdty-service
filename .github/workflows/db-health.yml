@@ -1,0 +1,43 @@
+name: DB Health
+
+# 서비스가 DB 에 붙어 있는지 밖에서 본다. 안 붙으면 로그인·목록이 전부 안 된다.
+#
+# 2026-12-19, 12-23 두 번, CloudType 컨테이너 안에서만 DB 외부 포트(svc.sel4.cloudtype.app)가 막혔다.
+# 앱은 떠 있고 DB 도 밖에서는 정상이라 콘솔만 보면 "실행 중" 이다. 12-23 에는 새벽에 끊긴 걸
+# 오후에 사용자가 로그인하다가 알았다.
+# 실패하면 빨간불이 되고 GitHub 가 알림 메일을 보낸다(우리 SMTP 와 무관하다).
+#
+# 고치는 법: CloudType 콘솔에서 nklcbdty-service 를 중지했다가 시작한다.
+# 컨테이너가 새로 떠야 하므로 안에서 프로세스만 다시 띄우는 것으로는 안 풀릴 수 있다.
+
+on:
+  schedule:
+    # 30분마다. 매시 정각은 GitHub 러너가 밀리므로 피한다.
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: 서비스 → DB 연결
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: /api/version 의 db 상태 확인
+        env:
+          API_BASE: ${{ vars.API_BASE_URL || 'https://port-0-nklcbdty-service-m6qh1fte0c037b76.sel4.cloudtype.app' }}
+        run: |
+          # 배포·재시작 중(약 5분)에 잘못 울리지 않게 8분 동안 여러 번 본다.
+          for i in $(seq 1 8); do
+            body=$(curl -s --max-time 40 "$API_BASE/api/version" || true)
+            if printf '%s' "$body" | grep -q '"db":{"status":"UP"'; then
+              echo "DB 연결 정상 (시도 $i)"
+              exit 0
+            fi
+            echo "시도 $i/8 실패: $(printf '%s' "$body" | head -c 200)"
+            if [ "$i" -lt 8 ]; then sleep 60; fi
+          done
+          echo "::error::서비스가 DB 에 붙지 못합니다. 로그인이 안 되는 상태입니다. CloudType 콘솔에서 nklcbdty-service 를 중지했다가 시작하세요."
+          exit 1
