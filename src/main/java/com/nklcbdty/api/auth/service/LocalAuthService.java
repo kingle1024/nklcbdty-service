@@ -1,5 +1,6 @@
 package com.nklcbdty.api.auth.service;
 
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -130,6 +131,23 @@ public class LocalAuthService {
         }
 
         return issueTokens(account.getUserId(), nickname, admin);
+    }
+
+    /**
+     * 관리자의 비밀번호 초기화. 예전 비밀번호로 열어 둔 세션이 남지 않도록 리프레시 토큰도 모두 끊는다.
+     * (이미 발급된 access 토큰은 만료될 때까지 최대 1시간 유효하다)
+     *
+     * @return 로그인 아이디
+     */
+    @Transactional
+    public String resetPassword(Long accountId, String newPassword) {
+        validatePassword(newPassword);
+        LocalAccount account = localAccountRepository.findById(accountId)
+            .orElseThrow(() -> new NoSuchElementException("비밀번호로 로그인하는 계정을 찾을 수 없습니다."));
+        account.setPasswordHash(passwordEncoder.encode(newPassword));
+        localAccountRepository.saveAndFlush(account);
+        tokenService.revokeAllRefreshTokens(account.getUserId());
+        return account.getEmail();
     }
 
     /** 회원가입 화면의 중복 확인용 */

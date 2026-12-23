@@ -141,6 +141,16 @@ class TokenServiceTest {
     }
 
     @Test
+    void 전체_무효화는_DB와_레디스를_모두_지우고_레디스_실패는_넘긴다() {
+        when(redisTemplate.delete("kakao@1:refreshToken")).thenThrow(new RuntimeException("redis down"));
+
+        tokenService.revokeAllRefreshTokens("kakao@1");
+
+        verify(refreshTokenRepository).revokeAllByUserId(eq("kakao@1"), any(LocalDateTime.class));
+        verify(redisTemplate).delete("kakao@1:refreshToken");
+    }
+
+    @Test
     void 레디스가_죽어도_저장은_예외를_내지_않는다() {
         when(redisTemplate.opsForValue()).thenThrow(new RuntimeException("redis down"));
 

@@ -48,6 +48,37 @@ class LocalAuthServiceTest {
     @InjectMocks
     private LocalAuthService service;
 
+    // --------------------------------------------------------------- 비밀번호 초기화
+
+    @Test
+    void resetPassword_새_비밀번호를_해시로_저장하고_기존_세션을_끊는다() {
+        LocalAccount account = new LocalAccount();
+        account.setId(3L);
+        account.setEmail("ejy1024");
+        account.setUserId("kakao@1");
+        account.setPasswordHash(new BCryptPasswordEncoder().encode("old-password"));
+        when(localAccountRepository.findById(3L)).thenReturn(Optional.of(account));
+
+        assertThat(service.resetPassword(3L, "new-password")).isEqualTo("ejy1024");
+
+        assertThat(new BCryptPasswordEncoder().matches("new-password", account.getPasswordHash())).isTrue();
+        verify(localAccountRepository).saveAndFlush(account);
+        verify(tokenService).revokeAllRefreshTokens("kakao@1");
+    }
+
+    @Test
+    void resetPassword_짧은_비밀번호나_없는_계정이면_아무것도_바꾸지_않는다() {
+        assertThatThrownBy(() -> service.resetPassword(3L, "short"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        when(localAccountRepository.findById(9L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.resetPassword(9L, "new-password"))
+            .isInstanceOf(java.util.NoSuchElementException.class);
+
+        verify(localAccountRepository, never()).saveAndFlush(any());
+        verify(tokenService, never()).revokeAllRefreshTokens(anyString());
+    }
+
     // --------------------------------------------------------------- 회원가입
 
     @Test
