@@ -67,6 +67,25 @@ class RefreshTokenRepositoryTest {
     }
 
     @Test
+    @DisplayName("비밀번호 초기화는 그 사용자의 토큰만 전부 만료시킨다 — 방금 회전된 토큰도 포함")
+    void revokeAllByUserId() {
+        save("local@1", "hash-a", false);
+        save("local@1", "hash-b", true);
+        save("local@2", "hash-c", false);
+        LocalDateTime now = LocalDateTime.now();
+
+        assertThat(repository.revokeAllByUserId("local@1", now)).isEqualTo(2);
+
+        for (String hash : new String[] {"hash-a", "hash-b"}) {
+            RefreshTokenVo row = repository.findFirstByUserIdAndTokenOrderByIdDesc("local@1", hash).orElseThrow();
+            assertThat(row.isRevoked()).isTrue();
+            assertThat(row.getExpiresAt()).isBeforeOrEqualTo(LocalDateTime.now());
+        }
+        assertThat(repository.findFirstByUserIdAndTokenOrderByIdDesc("local@2", "hash-c").orElseThrow().isRevoked())
+            .isFalse();
+    }
+
+    @Test
     @DisplayName("회전용 조회는 무효화되지 않은 행만 찾는다")
     void findNotRevoked() {
         save("local@1", "hash-a", true);

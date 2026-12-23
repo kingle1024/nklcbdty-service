@@ -139,6 +139,20 @@ public class TokenService {
         }
     }
 
+    /**
+     * 이 사용자의 리프레시 토큰을 전부 끊는다(비밀번호 초기화용). 트랜잭션 안에서 불러야 한다.
+     * DB 실패는 그대로 던져 비밀번호 변경까지 되돌린다 — 바뀐 줄 알았는데 옛 세션이 살아 있으면 안 된다.
+     */
+    public void revokeAllRefreshTokens(String userId) {
+        refreshTokenRepository.revokeAllByUserId(userId, LocalDateTime.now());
+        try {
+            // 검증이 Redis 를 먼저 보므로 캐시도 지워야 한다. 드문 작업이라 차단기가 열려 있어도 한 번은 시도한다.
+            redisTemplate.delete(userId + ":refreshToken");
+        } catch (Exception e) {
+            log.warn("refresh token Redis delete failed for userId {}: {}", userId, e.getMessage());
+        }
+    }
+
     private String hashToken(String token) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
